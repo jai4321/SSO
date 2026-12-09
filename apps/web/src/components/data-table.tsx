@@ -101,7 +101,6 @@ export function DataTable<TData>({
   const end = Math.min(page * pageSize, totalItems);
   const pageNumbers = getPageNumbers(page, totalPages);
   const colSpan = Math.max(columns.length, 1);
-
   useEffect(() => {
     const search = searchInput.trim();
     if (search === query.search) return;

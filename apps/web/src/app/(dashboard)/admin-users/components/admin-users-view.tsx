@@ -64,7 +64,6 @@ export function AdminUsersView() {
     [roleFilter, search, statusFilter, tableQuery.page, tableQuery.pageSize],
   );
   const usersQuery = useOrganizationUsers(query, Boolean(canViewUsers));
-console.log('this is userQuery',usersQuery);
   const createUser = useCreateOrganizationUser();
   const updateUser = useUpdateOrganizationUser();
   const setUserActive = useSetOrganizationUserActive();

@@ -1,7 +1,10 @@
 import { type Method } from "axios";
 import { webApiClient } from "@/lib/api-client";
 
-export async function webApi<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function webApi<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
   if (!path.startsWith("/") || path.startsWith("//")) {
     throw new TypeError("webApi only supports same-origin paths.");
   }
@@ -16,13 +19,7 @@ export async function webApi<T>(path: string, init: RequestInit = {}): Promise<T
   headers.forEach((value, key) => {
     requestHeaders[key] = value;
   });
-  console.log({
-    url: path,
-    method: init.method?.toLowerCase() as Method | undefined,
-    data: init.body ?? undefined,
-    headers: requestHeaders,
-    signal: init.signal ?? undefined,
-  });
+
   const { data } = await webApiClient.request<T>({
     url: path,
     method: init.method?.toLowerCase() as Method | undefined,
