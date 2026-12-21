@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { env } from '@/config/env';
 import { organizations, users } from '@/db/schema';
 import { BadRequestError, ConflictError } from '@/errors/app-error';
@@ -7,22 +7,12 @@ import { db } from '@/lib/db';
 import { sendMail } from '@/lib/mailer';
 import { isUniqueViolation } from '@/lib/pg-errors';
 import { redis } from '@/lib/redis';
+import { invalidateAuthUserCache } from '@/modules/auth/auth.service';
 import { buildVerificationEmail } from './organizations.email';
+import { findPendingVerificationByEmail, findUninitializedSuperadmin, findUserWithOrganizationByEmail, updateVerificationToken, verifyOrganizationByToken } from './organizations.repository';
 import type { RegisterOrganizationInput, ResendVerificationInput } from './organizations.schema';
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
-
-const findUserWithOrganization = (email: string) =>
-  db
-    .select({
-      id: users.id,
-      organizationId: users.organizationId,
-      isVerified: organizations.isVerified,
-    })
-    .from(users)
-    .innerJoin(organizations, eq(users.organizationId, organizations.id))
-    .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, isNull(users.deletedAt)))
-    .limit(1);
 
 const issueVerificationToken = () => ({
   token: randomBytes(32).toString('hex'),
@@ -41,7 +31,7 @@ const sendVerificationMail = (to: string, organizationName: string, userName: st
   });
 
 export async function registerOrganization(input: RegisterOrganizationInput) {
-  const [existingUser] = await findUserWithOrganization(input.user.email);
+  const [existingUser] = await findUserWithOrganizationByEmail(input.user.email);
 
   // The email belongs to a verified organization - genuinely taken.
   if (existingUser?.isVerified) throw new ConflictError('This email is already registered');
@@ -134,34 +124,15 @@ async function refreshStaleRegistration(
 }
 
 export async function verifyOrganization(token: string) {
-  const [verified] = await db
-    .update(organizations)
-    .set({ isVerified: true, verificationTokenHash: null, verificationTokenExpiresAt: null })
-    .where(
-      and(
-        eq(organizations.verificationTokenHash, hashToken(token)),
-        eq(organizations.isVerified, false),
-        gt(organizations.verificationTokenExpiresAt, new Date()),
-      ),
-    )
-    .returning({ id: organizations.id });
+  const [verified] = await verifyOrganizationByToken(hashToken(token), new Date());
 
   if (!verified) throw new BadRequestError('Verification link is invalid or has expired');
 
-  const [superAdmin] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      and(
-        eq(users.organizationId, verified.id),
-        eq(users.organizationRole, 'SUPERADMIN'),
-        isNull(users.passwordHash),
-        isNull(users.deletedAt),
-      ),
-    )
-    .limit(1);
+  const [superAdmin] = await findUninitializedSuperadmin(verified.id);
 
   if (!superAdmin) throw new BadRequestError('Verification link is invalid or has expired');
+
+  await invalidateAuthUserCache(superAdmin.id);
 
   // One-time credential that lets the first SUPERADMIN set a password; stored hashed, short-lived.
   const setPasswordToken = randomBytes(32).toString('hex');
@@ -176,27 +147,13 @@ export async function verifyOrganization(token: string) {
 }
 
 export async function resendVerification(input: ResendVerificationInput) {
-  const [row] = await db
-    .select({
-      userId: users.id,
-      userName: users.name,
-      organizationId: organizations.id,
-      organizationName: organizations.name,
-      isVerified: organizations.isVerified,
-    })
-    .from(users)
-    .innerJoin(organizations, eq(users.organizationId, organizations.id))
-    .where(and(sql`lower(${users.email}) = ${input.email.toLowerCase()}`, isNull(users.deletedAt)))
-    .limit(1);
+  const [row] = await findPendingVerificationByEmail(input.email);
 
   // Return silently when the email is unknown or already verified to avoid account enumeration.
   if (!row || row.isVerified) return;
 
   const { token, expiresAt } = issueVerificationToken();
-  await db
-    .update(organizations)
-    .set({ verificationTokenHash: hashToken(token), verificationTokenExpiresAt: expiresAt })
-    .where(eq(organizations.id, row.organizationId));
+  await updateVerificationToken(row.organizationId, hashToken(token), expiresAt);
 
   await sendVerificationMail(input.email, row.organizationName, row.userName, token);
 }

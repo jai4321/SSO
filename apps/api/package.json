@@ -17,7 +17,7 @@
     "predb:migrate": "npm run build:contracts",
     "db:push": "drizzle-kit push",
     "predb:push": "npm run build:contracts",
-    "test": "tsx --test test/permissions.test.ts",
+    "test": "tsx --test test/permissions.test.ts test/auth-user-cache.test.ts",
     "lint": "eslint . --ext .ts",
     "pretypecheck": "npm run build:contracts",
     "typecheck": "tsc --noEmit"

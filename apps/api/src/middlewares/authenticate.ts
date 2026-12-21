@@ -24,6 +24,9 @@ export async function authenticate(req: FastifyRequest) {
 
   if (req.user.type !== 'access') throw new UnauthorizedError('Invalid token type');
 
-  const user = await getAuthUserById(req.user.sub);
+  const user = await getAuthUserById(req.user.sub, req.user.exp, req.user.org);
+  if (user.organizationId !== req.user.org) {
+    throw new UnauthorizedError('Access token organization does not match the current user');
+  }
   req.currentUser = user;
 }

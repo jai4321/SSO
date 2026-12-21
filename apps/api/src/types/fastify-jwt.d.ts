@@ -7,6 +7,7 @@ export interface AccessTokenPayload {
   org: string;
   role: OrganizationRole;
   type: 'access';
+  exp?: number;
 }
 
 export interface RefreshTokenPayload {

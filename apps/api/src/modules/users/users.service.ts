@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { and, count, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import { env } from '@/config/env';
 import { auditEvents, organizations, users } from '@/db/schema';
 import {
@@ -14,7 +14,9 @@ import { sendMail } from '@/lib/mailer';
 import { isUniqueViolation } from '@/lib/pg-errors';
 import { redis } from '@/lib/redis';
 import type { OrganizationRole } from '@/types/fastify-jwt';
+import { invalidateAuthUserCache } from '@/modules/auth/auth.service';
 import { buildInvitationEmail } from './users.email';
+import { findOrganizationName, findOrganizationUser, listOrganizationUsers } from './users.repository';
 import type { CreateUserInput, ListUsersQuery, UpdateUserInput } from './users.schema';
 import {
   assertCanAssignRole,
@@ -45,20 +47,12 @@ const toPublicUser = (row: UserRow) => ({
 });
 
 const findOrgUser = async (organizationId: string, id: string) => {
-  const [row] = await db
-    .select()
-    .from(users)
-    .where(and(eq(users.id, id), eq(users.organizationId, organizationId), isNull(users.deletedAt)))
-    .limit(1);
+  const [row] = await findOrganizationUser(organizationId, id);
   return row;
 };
 
 const getOrganizationName = async (organizationId: string) => {
-  const [org] = await db
-    .select({ name: organizations.name })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
+  const [org] = await findOrganizationName(organizationId);
   return org?.name ?? 'your organization';
 };
 
@@ -162,33 +156,11 @@ export async function createUser(actor: Actor, input: CreateUserInput) {
 }
 
 export async function listUsers(actor: Actor, query: ListUsersQuery) {
-  const filters = [eq(users.organizationId, actor.organizationId), isNull(users.deletedAt)];
-  if (actor.organizationRole === 'ADMIN') filters.push(eq(users.createdBy, actor.id));
-
-  if (query.search) {
-    const escapedSearch = query.search.replace(/[\\%_]/g, '\\$&');
-    const pattern = `%${escapedSearch}%`;
-    filters.push(or(ilike(users.name, pattern), ilike(users.email, pattern))!);
-  }
-
-  if (query.organizationRole) {
-    filters.push(eq(users.organizationRole, query.organizationRole));
-  }
-
-  if (query.status) {
-    filters.push(eq(users.isActive, query.status === 'active'));
-  }
-
-  const where = and(...filters);
-
-  const [{ value: total }] = await db.select({ value: count() }).from(users).where(where);
-  const rows = await db
-    .select()
-    .from(users)
-    .where(where)
-    .orderBy(desc(users.createdAt))
-    .limit(query.limit)
-    .offset((query.page - 1) * query.limit);
+  const { rows, total } = await listOrganizationUsers(
+    actor.organizationId,
+    actor.organizationRole === 'ADMIN' ? actor.id : undefined,
+    query,
+  );
 
   if (rows.some((row) => isSuperadminOverride(actor, row))) {
     await recordAuditEvent({
@@ -236,7 +208,7 @@ export async function updateUser(actor: Actor, id: string, input: UpdateUserInpu
 
   if (Object.keys(updates).length === 0) return toPublicUser(target);
 
-  return db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     if (
       input.organizationRole !== undefined &&
       input.organizationRole !== target.organizationRole &&
@@ -275,6 +247,11 @@ export async function updateUser(actor: Actor, id: string, input: UpdateUserInpu
     }
     return toPublicUser(updated);
   });
+
+  if (updates.organizationRole !== undefined) {
+    await invalidateAuthUserCache(target.id);
+  }
+  return updated;
 }
 
 export async function setUserActive(actor: Actor, id: string, isActive: boolean) {
@@ -288,7 +265,7 @@ export async function setUserActive(actor: Actor, id: string, isActive: boolean)
 
   if (target.isActive === isActive) return toPublicUser(target);
 
-  return db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     if (!isActive) await lockAndAssertSuperadminRemoval(tx, target);
     const [updated] = await tx.update(users).set({ isActive }).where(eq(users.id, target.id)).returning();
     if (isSuperadminOverride(actor, target)) {
@@ -308,6 +285,9 @@ export async function setUserActive(actor: Actor, id: string, isActive: boolean)
     }
     return toPublicUser(updated);
   });
+
+  await invalidateAuthUserCache(target.id);
+  return updated;
 }
 
 export async function deleteUser(actor: Actor, id: string) {
@@ -332,6 +312,8 @@ export async function deleteUser(actor: Actor, id: string) {
       );
     }
   });
+
+  await invalidateAuthUserCache(target.id);
 }
 
 export async function resendInvitation(actor: Actor, id: string) {

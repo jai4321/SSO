@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
 import bcrypt from 'bcrypt';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { env } from '@/config/env';
-import { organizations, permissions, rolePermissions, users } from '@/db/schema';
 import { BadRequestError, ForbiddenError, UnauthorizedError } from '@/errors/app-error';
-import { db } from '@/lib/db';
 import { redis } from '@/lib/redis';
 import type { OrganizationRole } from '@/types/fastify-jwt';
+import { findAuthUserById, findCredentialsByEmail, findPermissionsForRole, updateUserPassword } from './auth.repository';
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const sessionKey = (userId: string, tokenId: string) => `session:${userId}:${tokenId}`;
@@ -21,20 +20,91 @@ export interface AuthenticatedUser extends AuthUser {
   permissions: string[];
 }
 
+export interface AuthUserCache {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, expiryMode: 'EXAT', expiresAt: number): Promise<unknown>;
+  del(key: string): Promise<number>;
+}
+
+const cachedAuthUserSchema = z.object({
+  id: z.string().min(1),
+  organizationId: z.string().min(1),
+  organizationRole: z.enum(['SUPERADMIN', 'ADMIN', 'MEMBER']),
+  permissions: z.array(z.string()),
+});
+
+const authUserCacheKey = (userId: string) => `auth:user:${userId}`;
+
+/** Cache auth context, falling back to PostgreSQL whenever Redis misses or fails. */
+export function createCachedAuthUserLoader(
+  loadFromDatabase: (userId: string) => Promise<AuthenticatedUser>,
+  cache: AuthUserCache,
+) {
+  return async (
+    userId: string,
+    tokenExpiresAt?: number,
+    expectedOrganizationId?: string,
+  ): Promise<AuthenticatedUser> => {
+    const cacheExpiresAt =
+      tokenExpiresAt !== undefined && tokenExpiresAt > Math.floor(Date.now() / 1000)
+        ? tokenExpiresAt
+        : undefined;
+    const key = authUserCacheKey(userId);
+
+    if (cacheExpiresAt !== undefined) {
+      try {
+        const cachedValue = await cache.get(key);
+        if (cachedValue) {
+          let parsedUser: AuthenticatedUser | undefined;
+          try {
+            parsedUser = cachedAuthUserSchema.parse(JSON.parse(cachedValue));
+          } catch (error) {
+            console.warn('[auth] Discarding malformed cached user context', error);
+          }
+
+          if (
+            parsedUser?.id === userId &&
+            (!expectedOrganizationId || parsedUser.organizationId === expectedOrganizationId)
+          ) {
+            // Cache hits do not extend the original token-bounded lifetime.
+            return parsedUser;
+          }
+
+          try {
+            await cache.del(key);
+          } catch (error) {
+            console.warn('[auth] Failed to remove invalid cached user context', error);
+          }
+        }
+      } catch (error) {
+        console.warn('[auth] Failed to read cached user context; loading from PostgreSQL', error);
+      }
+    }
+
+    const user = await loadFromDatabase(userId);
+
+    if (cacheExpiresAt !== undefined) {
+      try {
+        await cache.set(key, JSON.stringify(user), 'EXAT', cacheExpiresAt);
+      } catch (error) {
+        console.warn('[auth] Failed to cache user context; continuing with PostgreSQL result', error);
+      }
+    }
+
+    return user;
+  };
+}
+
+export async function invalidateCachedAuthUser(userId: string, cache: AuthUserCache) {
+  try {
+    await cache.del(authUserCacheKey(userId));
+  } catch (error) {
+    console.warn('[auth] Failed to invalidate cached user context', error);
+  }
+}
+
 export async function validateCredentials(email: string, password: string): Promise<AuthUser> {
-  const [row] = await db
-    .select({
-      id: users.id,
-      organizationId: users.organizationId,
-      organizationRole: users.organizationRole,
-      passwordHash: users.passwordHash,
-      isActive: users.isActive,
-      organizationIsVerified: organizations.isVerified,
-    })
-    .from(users)
-    .innerJoin(organizations, eq(users.organizationId, organizations.id))
-    .where(and(sql`lower(${users.email}) = ${email.toLowerCase()}`, isNull(users.deletedAt)))
-    .limit(1);
+  const [row] = await findCredentialsByEmail(email);
 
   if (!row || !row.passwordHash) throw new UnauthorizedError('Invalid email or password');
 
@@ -49,28 +119,13 @@ export async function validateCredentials(email: string, password: string): Prom
   return { id: row.id, organizationId: row.organizationId, organizationRole: row.organizationRole };
 }
 
-export async function getAuthUserById(id: string): Promise<AuthenticatedUser> {
-  const [row] = await db
-    .select({
-      id: users.id,
-      organizationId: users.organizationId,
-      organizationRole: users.organizationRole,
-      isActive: users.isActive,
-      organizationIsVerified: organizations.isVerified,
-    })
-    .from(users)
-    .innerJoin(organizations, eq(users.organizationId, organizations.id))
-    .where(and(eq(users.id, id), isNull(users.deletedAt)))
-    .limit(1);
+async function loadAuthUserById(id: string): Promise<AuthenticatedUser> {
+  const [row] = await findAuthUserById(id);
 
   if (!row || !row.isActive) throw new UnauthorizedError('Account is deactivated or no longer exists');
   if (!row.organizationIsVerified) throw new ForbiddenError('Organization is not verified yet');
 
-  const grants = await db
-    .select({ key: permissions.key })
-    .from(rolePermissions)
-    .innerJoin(permissions, eq(rolePermissions.permissionKey, permissions.key))
-    .where(eq(rolePermissions.role, row.organizationRole));
+  const grants = await findPermissionsForRole(row.organizationRole);
 
   return {
     id: row.id,
@@ -78,6 +133,12 @@ export async function getAuthUserById(id: string): Promise<AuthenticatedUser> {
     organizationRole: row.organizationRole,
     permissions: grants.map(({ key }) => key),
   };
+}
+
+export const getAuthUserById = createCachedAuthUserLoader(loadAuthUserById, redis);
+
+export function invalidateAuthUserCache(userId: string) {
+  return invalidateCachedAuthUser(userId, redis);
 }
 
 export async function storeSession(userId: string, tokenId: string, refreshToken: string) {
@@ -106,11 +167,7 @@ export async function setPassword(token: string, password: string) {
   if (!userId) throw new BadRequestError('Set-password link is invalid or has expired');
 
   const passwordHash = await bcrypt.hash(password, env.BCRYPT_SALT_ROUNDS);
-  const [updated] = await db
-    .update(users)
-    .set({ passwordHash })
-    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
-    .returning({ id: users.id });
+  const [updated] = await updateUserPassword(userId, passwordHash);
 
   if (!updated) throw new BadRequestError('Set-password link is invalid or has expired');
 }

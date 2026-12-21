@@ -27,11 +27,11 @@ The initial super admin is created during organization registration. A user may 
 
 ### Phase 1.3 organization permission grants
 
-The organization role enum stays fixed at `SUPERADMIN`, `ADMIN`, and `MEMBER`. System-wide permissions are stored in `permissions` and role grants in `role_permissions`; neither table is organization-scoped. Grant changes are made through migrations or seed updates, with no runtime grant editor or Redis permission cache in this phase.
+The organization role enum stays fixed at `SUPERADMIN`, `ADMIN`, and `MEMBER`. System-wide permissions are stored in `permissions` and role grants in `role_permissions`; neither table is organization-scoped. Grant changes are made through migrations or seed updates, with no runtime grant editor. The authenticated-user context, including permissions, is cached in Redis as specified by task 1.3.
 
 The initial catalog includes `organization.users.read`, `organization.users.create`, `organization.users.manage`, `organization.users.assign_role`, `workspace.create`, and `workspace.products.manage`. `SUPERADMIN` receives every catalog permission, `ADMIN` receives user read/create/manage plus workspace creation and product management, and `MEMBER` receives workspace product management. These grants do not remove resource checks: ADMIN user listings and reads are scoped to users they created, user mutations remain limited to those users, role assignment remains SUPERADMIN-only, and workspace/product operations must check the applicable organization and workspace membership.
 
-Authenticated API requests load the current role's permission keys from PostgreSQL. `GET /api/auth/me` returns them as `user.permissions` alongside the current user identity and role. The frontend validates the role and permission-list shape; malformed or unknown permission lists grant no UI capabilities. Shared `useCan(permissionKey)` gates navigation and controls, while backend checks remain authoritative. SUPERADMIN access outside the creator scope is written to the organization-scoped `audit_events` table, and user creation and role assignments are audited there as well. Product-user roles and permissions remain product-scoped and separate from organization-user grants. Platform-admin identity remains separate for Phase 5.
+Authenticated API requests use the cached authenticated-user context when available and load current account status and role grants from PostgreSQL on a cache miss. The user-scoped cache expires at the access token's `exp` claim used to populate it; cache hits do not extend its lifetime. Relevant account, organization, or role changes invalidate the entry. `GET /api/auth/me` returns permissions as `user.permissions` alongside current identity and role. The frontend validates the role and permission-list shape; malformed or unknown permission lists grant no UI capabilities. Shared `useCan(permissionKey)` gates navigation and controls, while backend checks remain authoritative. SUPERADMIN access outside the creator scope is written to the organization-scoped `audit_events` table, and user creation and role assignments are audited there as well. Product-user roles and permissions remain product-scoped and separate from organization-user grants. Platform-admin identity remains separate for Phase 5.
 
 ## Backend Tasks
 
@@ -105,7 +105,7 @@ Authenticated API requests load the current role's permission keys from PostgreS
 
 ## Redis Usage in this Phase
 - Session/token store for login state and logout invalidation.
-- Optional: cache user profile lookups (`user:<id>`) to reduce DB hits on every authenticated request.
+- Cache the authenticated-user authorization context in Redis to reduce repeated database reads; implementation and invalidation requirements are tracked in [task 1.3](tasks/03-roles-permissions.md).
 
 ## Testing
 - Unit tests: password hashing, JWT issuance/verification, org/user/workspace services.
