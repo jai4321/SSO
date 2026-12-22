@@ -35,64 +35,59 @@ const cachedAuthUserSchema = z.object({
 
 const authUserCacheKey = (userId: string) => `auth:user:${userId}`;
 
-/** Cache auth context, falling back to PostgreSQL whenever Redis misses or fails. */
-export function createCachedAuthUserLoader(
-  loadFromDatabase: (userId: string) => Promise<AuthenticatedUser>,
-  cache: AuthUserCache,
-) {
-  return async (
-    userId: string,
-    tokenExpiresAt?: number,
-    expectedOrganizationId?: string,
-  ): Promise<AuthenticatedUser> => {
-    const cacheExpiresAt =
-      tokenExpiresAt !== undefined && tokenExpiresAt > Math.floor(Date.now() / 1000)
-        ? tokenExpiresAt
-        : undefined;
-    const key = authUserCacheKey(userId);
+/** Load authenticated user context, using Redis when the access token has a valid expiry. */
+export async function getAuthUserById(
+  userId: string,
+  tokenExpiresAt?: number,
+  expectedOrganizationId?: string,
+): Promise<AuthenticatedUser> {
+  const cacheExpiresAt =
+    tokenExpiresAt !== undefined && tokenExpiresAt > Math.floor(Date.now() / 1000)
+      ? tokenExpiresAt
+      : undefined;
+  const key = authUserCacheKey(userId);
 
-    if (cacheExpiresAt !== undefined) {
-      try {
-        const cachedValue = await cache.get(key);
-        if (cachedValue) {
-          let parsedUser: AuthenticatedUser | undefined;
-          try {
-            parsedUser = cachedAuthUserSchema.parse(JSON.parse(cachedValue));
-          } catch (error) {
-            console.warn('[auth] Discarding malformed cached user context', error);
-          }
-
-          if (
-            parsedUser?.id === userId &&
-            (!expectedOrganizationId || parsedUser.organizationId === expectedOrganizationId)
-          ) {
-            // Cache hits do not extend the original token-bounded lifetime.
-            return parsedUser;
-          }
-
-          try {
-            await cache.del(key);
-          } catch (error) {
-            console.warn('[auth] Failed to remove invalid cached user context', error);
-          }
+  if (cacheExpiresAt !== undefined) {
+    try {
+      const cachedValue = await redis.get(key);
+      if (cachedValue) {
+        let parsedUser: AuthenticatedUser | undefined;
+        try {
+          parsedUser = cachedAuthUserSchema.parse(JSON.parse(cachedValue));
+        } catch (error) {
+          console.warn('[auth] Discarding malformed cached user context', error);
         }
-      } catch (error) {
-        console.warn('[auth] Failed to read cached user context; loading from PostgreSQL', error);
+
+        if (
+          parsedUser?.id === userId &&
+          (!expectedOrganizationId || parsedUser.organizationId === expectedOrganizationId)
+        ) {
+          // Cache hits do not extend the original token-bounded lifetime.
+          return parsedUser;
+        }
+
+        try {
+          await redis.del(key);
+        } catch (error) {
+          console.warn('[auth] Failed to remove invalid cached user context', error);
+        }
       }
+    } catch (error) {
+      console.warn('[auth] Failed to read cached user context; loading from PostgreSQL', error);
     }
+  }
 
-    const user = await loadFromDatabase(userId);
+  const user = await loadAuthUserById(userId);
 
-    if (cacheExpiresAt !== undefined) {
-      try {
-        await cache.set(key, JSON.stringify(user), 'EXAT', cacheExpiresAt);
-      } catch (error) {
-        console.warn('[auth] Failed to cache user context; continuing with PostgreSQL result', error);
-      }
+  if (cacheExpiresAt !== undefined) {
+    try {
+      await redis.set(key, JSON.stringify(user), 'EXAT', cacheExpiresAt);
+    } catch (error) {
+      console.warn('[auth] Failed to cache user context; continuing with PostgreSQL result', error);
     }
+  }
 
-    return user;
-  };
+  return user;
 }
 
 export async function invalidateCachedAuthUser(userId: string, cache: AuthUserCache) {
@@ -134,8 +129,6 @@ async function loadAuthUserById(id: string): Promise<AuthenticatedUser> {
     permissions: grants.map(({ key }) => key),
   };
 }
-
-export const getAuthUserById = createCachedAuthUserLoader(loadAuthUserById, redis);
 
 export function invalidateAuthUserCache(userId: string) {
   return invalidateCachedAuthUser(userId, redis);
