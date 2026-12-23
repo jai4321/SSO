@@ -19,6 +19,7 @@ import { ORGANIZATION_PERMISSION } from "@onesys/contracts/keys/organization-per
 import { useLogout } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
 import type { PermissionKey } from "@/lib/auth-permissions";
+import { useAuthStore } from "@/stores/auth-store";
 
 type NavItem = {
   href: string;
@@ -63,6 +64,7 @@ interface AppSidebarProps {
 
 export function AppSidebar({ onNavigate }: AppSidebarProps) {
   const pathname = usePathname();
+  const user = useAuthStore((state) => state.user);
   const logout = useLogout();
   const canManageProducts = useCan(ORGANIZATION_PERMISSION.manageWorkspaceProducts);
   const canReadUsers = useCan(ORGANIZATION_PERMISSION.readUsers);
@@ -110,6 +112,12 @@ export function AppSidebar({ onNavigate }: AppSidebarProps) {
       </nav>
       <Separator />
       <div className="p-3">
+        {user && (
+          <div className="mb-2 rounded-lg border bg-muted/30 px-3 py-2">
+            <p className="text-xs text-muted-foreground">Signed in as</p>
+            <p className="truncate text-sm font-medium" title={user.name}>{user.name}</p>
+          </div>
+        )}
         <Button
           variant="ghost"
           className="w-full justify-start text-destructive hover:text-destructive"

@@ -108,6 +108,7 @@ Do not commit `.env` or `.env.local` files. Keep production secrets outside sour
 | `npm run build:web` | Build the web app |
 | `npm run db:migrate --workspace=apps/api` | Apply pending Drizzle migrations |
 | `npm run db:generate --workspace=apps/api` | Generate a migration from schema changes |
+| `npm run db:reset:workspaces --workspace=apps/api -- --confirm` | Clear workspace and workspace-membership data only |
 | `npm run test --workspace=apps/api` | Run the API test script |
 
 ## Current implementation

@@ -6,6 +6,7 @@ export const findCredentialsByEmail = (email: string) =>
   db
     .select({
       id: users.id,
+      name: users.name,
       organizationId: users.organizationId,
       organizationRole: users.organizationRole,
       passwordHash: users.passwordHash,
@@ -21,6 +22,7 @@ export const findAuthUserById = (id: string) =>
   db
     .select({
       id: users.id,
+      name: users.name,
       organizationId: users.organizationId,
       organizationRole: users.organizationRole,
       isActive: users.isActive,

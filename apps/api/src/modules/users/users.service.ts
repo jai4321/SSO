@@ -248,7 +248,7 @@ export async function updateUser(actor: Actor, id: string, input: UpdateUserInpu
     return toPublicUser(updated);
   });
 
-  if (updates.organizationRole !== undefined) {
+  if (updates.organizationRole !== undefined || updates.name !== undefined) {
     await invalidateAuthUserCache(target.id);
   }
   return updated;

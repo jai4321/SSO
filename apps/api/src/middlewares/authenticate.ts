@@ -7,6 +7,7 @@ declare module 'fastify' {
   interface FastifyRequest {
     currentUser: {
       id: string;
+      name: string;
       organizationId: string;
       organizationRole: OrganizationRole;
       permissions: string[];

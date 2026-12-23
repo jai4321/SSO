@@ -14,6 +14,7 @@ const permissionListSchema = z.array(permissionKeySchema);
 export const authUserSchema = z
   .object({
     id: z.string().min(1),
+    name: z.string().min(1),
     organizationId: z.string().min(1),
     organizationRole: organizationRoleSchema,
     permissions: z.unknown().optional(),

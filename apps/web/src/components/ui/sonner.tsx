@@ -11,6 +11,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      richColors
+      closeButton
+      duration={6000}
       icons={{
         success: (
           <CircleCheckIcon className="size-4" />
@@ -22,7 +25,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           <TriangleAlertIcon className="size-4" />
         ),
         error: (
-          <OctagonXIcon className="size-4" />
+          <OctagonXIcon className="size-5" strokeWidth={2.5} />
         ),
         loading: (
           <Loader2Icon className="size-4 animate-spin" />
@@ -39,6 +42,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          error: "cn-toast-error",
         },
       }}
       {...props}

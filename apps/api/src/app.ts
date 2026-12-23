@@ -9,6 +9,7 @@ import { healthRoutes } from '@/routes/health';
 import { authRoutes } from '@/modules/auth/auth.routes';
 import { organizationRoutes } from '@/modules/organizations/organizations.routes';
 import { userRoutes } from '@/modules/users/users.routes';
+import { workspaceRoutes } from '@/modules/workspaces/workspaces.routes';
 import { registerErrorHandlers } from '@/errors/error-handler';
 
 export function buildApp() {
@@ -29,6 +30,7 @@ export function buildApp() {
   app.register(authRoutes, { prefix: '/api/auth' });
   app.register(organizationRoutes, { prefix: '/api/organizations' });
   app.register(userRoutes, { prefix: '/api/users' });
+  app.register(workspaceRoutes, { prefix: '/api/workspaces' });
 
   return app;
 }

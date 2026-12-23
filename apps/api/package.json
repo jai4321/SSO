@@ -15,9 +15,10 @@
     "predb:generate": "npm run build:contracts",
     "db:migrate": "drizzle-kit migrate",
     "predb:migrate": "npm run build:contracts",
+    "db:reset:workspaces": "tsx scripts/reset-workspaces.ts",
     "db:push": "drizzle-kit push",
     "predb:push": "npm run build:contracts",
-    "test": "tsx --test test/permissions.test.ts test/auth-user-cache.test.ts",
+    "test": "tsx --test test/permissions.test.ts test/auth-user-cache.test.ts test/workspace-policy.test.ts test/workspaces.integration.test.ts",
     "lint": "eslint . --ext .ts",
     "pretypecheck": "npm run build:contracts",
     "typecheck": "tsc --noEmit"

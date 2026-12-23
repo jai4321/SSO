@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
+import { redis } from '@/lib/redis';
 import {
   invalidateCachedAuthUser,
   type AuthUserCache,
 } from '@/modules/auth/auth.service';
+
+after(() => {
+  redis.disconnect();
+});
 
 class MemoryAuthUserCache implements AuthUserCache {
   readonly values = new Map<string, string>();

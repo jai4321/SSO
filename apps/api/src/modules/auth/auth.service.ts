@@ -12,6 +12,7 @@ const sessionKey = (userId: string, tokenId: string) => `session:${userId}:${tok
 
 export interface AuthUser {
   id: string;
+  name: string;
   organizationId: string;
   organizationRole: OrganizationRole;
 }
@@ -28,6 +29,7 @@ export interface AuthUserCache {
 
 const cachedAuthUserSchema = z.object({
   id: z.string().min(1),
+  name: z.string().min(1),
   organizationId: z.string().min(1),
   organizationRole: z.enum(['SUPERADMIN', 'ADMIN', 'MEMBER']),
   permissions: z.array(z.string()),
@@ -111,7 +113,7 @@ export async function validateCredentials(email: string, password: string): Prom
     throw new ForbiddenError('Organization is not verified yet. Check your verification email.');
   }
 
-  return { id: row.id, organizationId: row.organizationId, organizationRole: row.organizationRole };
+  return { id: row.id, name: row.name, organizationId: row.organizationId, organizationRole: row.organizationRole };
 }
 
 async function loadAuthUserById(id: string): Promise<AuthenticatedUser> {
@@ -124,6 +126,7 @@ async function loadAuthUserById(id: string): Promise<AuthenticatedUser> {
 
   return {
     id: row.id,
+    name: row.name,
     organizationId: row.organizationId,
     organizationRole: row.organizationRole,
     permissions: grants.map(({ key }) => key),

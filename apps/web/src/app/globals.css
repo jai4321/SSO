@@ -143,3 +143,14 @@
     @apply font-sans;
   }
 }
+
+.cn-toast-error {
+  border-width: 2px !important;
+  border-color: var(--destructive) !important;
+  box-shadow: 0 12px 30px oklch(0 0 0 / 18%) !important;
+  font-weight: 600;
+}
+
+.cn-toast-error [data-icon] {
+  color: var(--destructive) !important;
+}
